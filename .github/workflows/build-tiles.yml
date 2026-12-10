@@ -59,6 +59,16 @@ jobs:
             exit 1
           fi
 
+      - name: Copy map fonts and icons (Protomaps basemaps-assets)
+        run: |
+          git clone --depth 1 https://github.com/protomaps/basemaps-assets assets
+          mkdir -p site/fonts site/sprites
+          for font in "Noto Sans Regular" "Noto Sans Medium" "Noto Sans Italic"; do
+            cp -r "assets/fonts/$font" "site/fonts/$font"
+          done
+          cp -r assets/sprites/v4 site/sprites/v4
+          echo "Fonts + icons: $(du -sh site/fonts site/sprites | tr '\n' ' ')" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Write build info
         run: |
           cat > site/build.json <<JSON
