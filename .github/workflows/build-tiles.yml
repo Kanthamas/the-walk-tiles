@@ -1,0 +1,81 @@
+# Builds the Chiang Mai map tiles (PMTiles) from the Protomaps daily
+# OpenStreetMap build and publishes them on GitHub Pages.
+# Run by hand: Actions > Build map tiles > Run workflow.
+name: Build map tiles
+
+on:
+  workflow_dispatch:
+    inputs:
+      bbox:
+        description: "Area: min_lon,min_lat,max_lon,max_lat"
+        default: "98.3,18.3,99.3,19.2"
+      maxzoom:
+        description: "Most detailed zoom level"
+        default: "15"
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Find the newest daily build (today or up to 7 days back)
+        id: source
+        run: |
+          for back in 0 1 2 3 4 5 6 7; do
+            day=$(date -u -d "-$back day" +%Y%m%d)
+            url="https://build.protomaps.com/$day.pmtiles"
+            if curl -sfI "$url" > /dev/null; then
+              echo "url=$url" >> "$GITHUB_OUTPUT"
+              echo "day=$day" >> "$GITHUB_OUTPUT"
+              echo "Source: $url"
+              exit 0
+            fi
+          done
+          echo "No daily build found in the last 8 days" >&2
+          exit 1
+
+      - name: Extract the area
+        run: |
+          mkdir -p site
+          docker run --rm protomaps/go-pmtiles version
+          docker run --rm -v "$PWD/site:/out" protomaps/go-pmtiles \
+            extract "${{ steps.source.outputs.url }}" /out/chiang-mai.pmtiles \
+            --bbox="${{ inputs.bbox }}" --maxzoom="${{ inputs.maxzoom }}"
+
+      - name: Check size (gate is 100 MB)
+        run: |
+          bytes=$(stat -c %s site/chiang-mai.pmtiles)
+          echo "Size: $((bytes / 1024 / 1024)) MB ($bytes bytes)" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$bytes" -gt 104857600 ]; then
+            echo "Over 100 MB: lower maxzoom or shrink the area" >&2
+            exit 1
+          fi
+
+      - name: Write build info
+        run: |
+          cat > site/build.json <<JSON
+          {"file":"chiang-mai.pmtiles","source_day":"${{ steps.source.outputs.day }}","bbox":"${{ inputs.bbox }}","maxzoom":${{ inputs.maxzoom }},"built_at":"$(date -u +%Y-%m-%dT%H:%M:%SZ)"}
+          JSON
+          cat site/build.json | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
